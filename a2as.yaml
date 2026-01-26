@@ -1,0 +1,832 @@
+manifest:
+  version: "0.1.2"
+  schema: https://a2as.org/cert/schema
+  subject:
+    name: ahmad2b/openai-agents-streaming-api
+    source: https://github.com/ahmad2b/openai-agents-streaming-api
+    branch: main
+    commit: "b586fd12"
+    scope: [src/api/routers/assistant.py, src/api/routers/chat.py, src/chat_agent/main.py, src/deep_research_agent/agents/__init__.py,
+      src/deep_research_agent/agents/clarification_agent.py, src/deep_research_agent/agents/compression_agent.py, src/deep_research_agent/agents/final_report_agent.py,
+      src/deep_research_agent/agents/research_brief_agent.py, src/deep_research_agent/agents/researcher_agent.py, src/deep_research_agent/agents/supervisor_agent.py,
+      src/deep_research_agent/config.py, src/deep_research_agent/models.py, src/deep_research_agent/orchestrator.py, src/deep_research_agent/tools.py,
+      src/research_bot/agents/planner_agent.py, src/research_bot/agents/search_agent.py, src/research_bot/agents/writer_agent.py,
+      src/research_bot/manager.py]
+  issued:
+    by: A2AS.org
+    at: '2026-01-26T16:14:35Z'
+  signatures:
+    digest: sha256:XLbMH5jIPuiqtP5AOITqGXvYwm3EgjuT3UgMiy_lzTU
+    key: ed25519:KJicwYp0EL6xuK9tPYKIbKvSIFXEB87BdLXu9n6akYA
+    sig: ed25519:8CzIwt7i2AHA26qIo9-sKd2nFIdXE7GLPbCGM_AccwERyqZ3V2Lzggnxm08-uovgfQA0GCvHba-1jEMMyh82CA
+
+agents:
+  agent.create_main_orchestrator_agent:
+    type: factory
+    models: [gpt-4.1-mini]
+    tools: [clarification_tool, research_brief_tool, research_execution_tool, compression_tool, final_report_tool]
+    params:
+      function: create_main_orchestrator_agent
+      name: Deep Research Orchestrator
+      instructions: [orchestrator_instructions]
+  assistant_agent:
+    type: instance
+    models: [gpt-4.1]
+    params:
+      name: General Assistant
+      instructions: [You are a helpful AI assistant., 'Your role is to:', '- Answer questions clearly and concisely', '- Provide
+          helpful information on a wide range of topics', '- Be friendly and professional', '- If you''re unsure about something,
+          say so honestly', Keep your responses focused and useful.]
+  chat_agent:
+    type: instance
+    models: [gpt-4.1-mini]
+    params:
+      name: chat_agent
+      instructions: [An agent that can chat with the user and answer questions. You maintain conversation context when session
+          memory is enabled.]
+  clarification_agent:
+    type: instance
+    models: [config.clarification_model_name]
+    params:
+      function: create_clarification_agent
+      name: Clarification Agent
+      output_type: AgentOutputSchema(ClarificationResponse, strict_json_schema=False)
+      instructions: [get_clarification_instructions()]
+  compression_agent:
+    type: instance
+    models: [config.compression_model_name]
+    tools: [synthesize_findings, assess_research_completeness]
+    params:
+      function: create_compression_agent
+      name: Research Compression Agent
+      output_type: AgentOutputSchema(CompressedResearch, strict_json_schema=False)
+      instructions: [get_compression_instructions()]
+  final_report_agent:
+    type: instance
+    models: [config.final_report_model_name]
+    params:
+      function: create_final_report_agent
+      name: Final Report Generator
+      output_type: AgentOutputSchema(FinalReport, strict_json_schema=False)
+      instructions: [get_final_report_instructions()]
+  planner_agent:
+    type: instance
+    models: [gpt-4.1-nano]
+    params:
+      name: Planner Agent
+      output_type: WebSearchPlan
+      instructions: ['You are a helpful research assistant. Given a query, come up with a set of web searches to perform to
+          best answer the query. Output between 5 and 20 terms to query for.']
+  research_brief_agent:
+    type: instance
+    models: [config.research_brief_model_name]
+    params:
+      function: create_research_brief_agent
+      name: Research Brief Generator
+      output_type: AgentOutputSchema(ResearchBriefResponse, strict_json_schema=False)
+      instructions: [get_research_brief_instructions()]
+  researcher:
+    type: instance
+    models: [config.researcher_model_name]
+    tools: [assess_research_completeness, synthesize_findings]
+    mcp: [mcp_servers]
+    params:
+      function: create_researcher_agent
+      name: Individual Researcher
+      mcp_config:
+        convert_schemas_to_strict: "True"
+      instructions: ['get_researcher_system_prompt(research_topic, available_tools)']
+  search_agent:
+    type: instance
+    models: [gpt-4.1]
+    tools: [WebSearchTool]
+    params:
+      name: Search agent
+      model_settings: ModelSettings(tool_choice=required)
+      instructions: ['You are a research assistant. Given a search term, you search teh web for that term and  produce a concise
+          summary of the results. The summary must be 2-3 paragraphs and less than 300 words. Capture the main points. Write
+          succictly, no need to have complete sentences or good grammar. This will be consumed by someone synthesizing a report,
+          so its vital you capture the essence and ignore any fluff. Do not include any additional commentary other than the
+          summary itself.']
+  supervisor_agent:
+    type: instance
+    models: [DeepResearchConfig.from_environment.supervisor_model_name]
+    tools: [run_research_orchestration]
+    params:
+      function: create_supervisor_agent
+      name: Research Supervisor
+      model_settings: ModelSettings(tool_choice=required)
+      tool_use_behavior: stop_on_first_tool
+      instructions: [You are the Research Supervisor. Your decisions will guide the research process. Be precise and use the
+          provided tools.]
+  supervisor_agent_instance:
+    type: instance
+    models: [config.supervisor_model_name]
+    tools: [conduct_research, research_complete]
+    params:
+      function: _plan_research_iteration
+      name: Research Supervisor
+      output_type: AgentOutputSchema(SupervisorDecision, strict_json_schema=False)
+      instructions: [prompt]
+  writer_agent:
+    type: instance
+    models: [gpt-4.1-nano]
+    params:
+      name: Writer agent
+      output_type: ReportData
+      instructions: ['You are a senior researcher tasked with writing a cohesive report for a research query. You will be
+          provided with the original query, and some initial research done by a research assistant.', 'you should first come
+          up with an outline for the report that describes the structure and flow of the report. Then, generate the report
+          and return that as your final output.', 'The final output should be in markdown format, and it should be lengthy
+          and detailed. Aim for 5-10 pages of content, at least 1000 words.']
+
+models:
+  config.clarification_model_name:
+    type: variable
+    agents: [clarification_agent]
+  config.compression_model_name:
+    type: variable
+    agents: [compression_agent]
+  config.final_report_model_name:
+    type: variable
+    agents: [final_report_agent]
+  config.research_brief_model_name:
+    type: variable
+    agents: [research_brief_agent]
+  config.researcher_model_name:
+    type: variable
+    agents: [researcher]
+  config.supervisor_model_name:
+    type: variable
+    agents: [supervisor_agent_instance]
+  DeepResearchConfig.from_environment.supervisor_model_name:
+    type: variable
+    agents: [supervisor_agent]
+  gpt-4.1:
+    type: default
+    agents: [assistant_agent, search_agent]
+  gpt-4.1-mini:
+    type: literal
+    agents: [chat_agent, agent.create_main_orchestrator_agent]
+  gpt-4.1-nano:
+    type: literal
+    agents: [planner_agent, writer_agent]
+
+tools:
+  assess_research_completeness:
+    type: variable
+    agents: [compression_agent, researcher]
+    params:
+      dynamic: "True"
+      description: "Assess the completeness and quality of research findings.\n\nArgs:\n    ctx: Runtime context wrapper\n\
+        \    research_findings: Current research findings to assess\n    original_query: Original research query for context\n\
+        \    required_aspects: Optional list of aspects that should be covered\n    \nReturns:\n    Assessment of research\
+        \ completeness with recommendations"
+  clarification_tool:
+    type: agent
+    agents: [agent.create_main_orchestrator_agent]
+    params:
+      alias: clarification_agent.as_tool
+      tool_name: clarify_user_request
+      tool_description: Determine if the user's request needs clarification before proceeding with research
+      source_agent: clarification_agent
+  compression_tool:
+    type: agent
+    agents: [agent.create_main_orchestrator_agent]
+    params:
+      alias: compression_agent.as_tool
+      tool_name: compress_research_findings
+      tool_description: Compress and synthesize raw research findings into structured reports
+      source_agent: compression_agent
+  conduct_research:
+    type: decorator
+    agents: [supervisor_agent_instance]
+    params:
+      description: "Conduct focused research on a specific topic using individual researcher agents.\n\nThis tool spawns an\
+        \ individual researcher agent that will use available tools\n(like Tavily MCP server) to conduct comprehensive research\
+        \ on the specified topic.\nFollowing the guide's specification for parallel research execution.\n\nArgs:\n    ctx:\
+        \ Runtime context wrapper with ResearchContext\n    research_topic: Specific topic to research in detail\n    \nReturns:\n\
+        \    Instruction for conducting research"
+  final_report_tool:
+    type: agent
+    agents: [agent.create_main_orchestrator_agent]
+    params:
+      alias: final_report_agent.as_tool
+      tool_name: generate_final_report
+      tool_description: Generate the comprehensive final research report
+      source_agent: final_report_agent
+  research_brief_tool:
+    type: agent
+    agents: [agent.create_main_orchestrator_agent]
+    params:
+      alias: research_brief_agent.as_tool
+      tool_name: create_research_brief
+      tool_description: Transform user request into a detailed, actionable research brief
+      source_agent: research_brief_agent
+  research_complete:
+    type: decorator
+    agents: [supervisor_agent_instance]
+    params:
+      description: "Signal that research is complete.\n\nArgs:\n    ctx: Runtime context wrapper with ResearchContext\n  \
+        \  reason: Reason for completing research\n    confidence_level: Confidence in research completeness (0-1)\n    \n\
+        Returns:\n    Completion confirmation message"
+  research_execution_tool:
+    type: agent
+    agents: [agent.create_main_orchestrator_agent]
+    params:
+      alias: supervisor_agent.as_tool
+      tool_name: execute_research_phase
+      tool_description: Execute comprehensive research using parallel researchers and coordination
+      source_agent: supervisor_agent
+  run_research_orchestration:
+    type: decorator
+    agents: [supervisor_agent]
+    params:
+      description: Orchestrate the complete research process.
+  synthesize_findings:
+    type: variable
+    agents: [compression_agent, researcher]
+    params:
+      dynamic: "True"
+      description: "Synthesize multiple research findings into coherent insights.\n\nArgs:\n    ctx: Runtime context wrapper\n\
+        \    research_data: List of research findings to synthesize\n    synthesis_focus: Focus area for synthesis\n    \n\
+        Returns:\n    Synthesized research insights"
+  WebSearchTool:
+    type: module
+    agents: [search_agent]
+
+mcp:
+  mcp_servers:
+    type: process
+    agents: [researcher]
+    params:
+      dynamic: "True"
+
+imports:
+  Agent: agents.Agent
+  AgentOutputSchema: agents.AgentOutputSchema
+  AgentUpdatedStreamEvent: agents.stream_events.AgentUpdatedStreamEvent
+  annotations: __future__.annotations
+  Any: typing.Any
+  APIRouter: fastapi.APIRouter
+  assess_research_completeness: tools.assess_research_completeness
+  assistant_router: routers.assistant.router
+  asynccontextmanager: contextlib.asynccontextmanager
+  AsyncGenerator: typing.AsyncGenerator
+  asyncio: asyncio
+  BaseModel: pydantic.BaseModel
+  chat_agent: chat_agent.main.chat_agent
+  chat_router: routers.chat.router
+  clarification_agent: clarification_agent.clarification_agent
+  ClarificationResponse: models.ClarificationResponse
+  clear_session: session_utils.clear_session
+  CompressedResearch: models.CompressedResearch
+  compression_agent: compression_agent.compression_agent
+  conduct_research: tools.conduct_research
+  CORSMiddleware: fastapi.middleware.cors.CORSMiddleware
+  create_agent_router: utils.agent_router.create_agent_router
+  create_clarification_agent: agents.clarification_agent.create_clarification_agent
+  create_compression_agent: agents.compression_agent.create_compression_agent
+  create_final_report_agent: agents.final_report_agent.create_final_report_agent
+  create_research_brief_agent: agents.research_brief_agent.create_research_brief_agent
+  create_researcher_agent: agents.researcher_agent.create_researcher_agent
+  create_session_if_enabled: session_utils.create_session_if_enabled
+  create_supervisor_agent: agents.supervisor_agent.create_supervisor_agent
+  custom_span: agents.custom_span
+  dataclass: dataclasses.dataclass
+  datetime: datetime.datetime
+  DeepResearchConfig: config.DeepResearchConfig
+  Enum: enum.Enum
+  FastAPI: fastapi.FastAPI
+  Field: pydantic.Field
+  field: dataclasses.field
+  final_report_agent: final_report_agent.final_report_agent
+  FinalReport: models.FinalReport
+  function_tool: agents.function_tool
+  gen_trace_id: agents.gen_trace_id
+  get_logger: utils.logging.get_logger
+  get_session_info: session_utils.get_session_info
+  get_session_messages: session_utils.get_session_messages
+  get_tavily_mcp_server: mcp.get_tavily_mcp_server
+  handoff: agents.handoff
+  HTTPException: fastapi.HTTPException
+  ItemHelpers: agents.ItemHelpers
+  json: json
+  List: typing.List
+  load_dotenv: dotenv.load_dotenv
+  logging: logging
+  MCPServerConfig: models.MCPServerConfig
+  MCPServerSse: agents.mcp.MCPServerSse
+  MessageOutputItem: agents.MessageOutputItem
+  ModelSettings: agents.model_settings.ModelSettings
+  Optional: typing.Optional
+  os: os
+  Path: pathlib.Path
+  planner_agent: agents.planner_agent.planner_agent
+  RawResponsesStreamEvent: agents.stream_events.RawResponsesStreamEvent
+  RECOMMENDED_PROMPT_PREFIX: agents.extensions.handoff_prompt.RECOMMENDED_PROMPT_PREFIX
+  ReportData: research_bot.agents.writer_agent.ReportData
+  research_brief_agent: research_brief_agent.research_brief_agent
+  research_complete: tools.research_complete
+  research_router: routers.research.router
+  ResearchBriefResponse: models.ResearchBriefResponse
+  ResearchContext: models.ResearchContext
+  researcher_agent: researcher_agent.researcher_agent
+  ResearchManager: research_bot.manager.ResearchManager
+  ResearchStatus: models.ResearchStatus
+  ResearchTask: models.ResearchTask
+  ResponseTextDeltaEvent: openai.types.responses.response_text_delta_event.ResponseTextDeltaEvent
+  RunContextWrapper: agents.RunContextWrapper
+  RunItemStreamEvent: agents.stream_events.RunItemStreamEvent
+  Runner: agents.Runner
+  search_agent: agents.search_agent.search_agent
+  SearchAPI: models.SearchAPI
+  set_default_openai_api: agents.set_default_openai_api
+  SQLiteSession: agents.SQLiteSession
+  StreamEvent: agents.stream_events.StreamEvent
+  StreamingResponse: fastapi.responses.StreamingResponse
+  supervisor_agent: supervisor_agent.supervisor_agent
+  SupervisorDecision: models.SupervisorDecision
+  synthesize_findings: tools.synthesize_findings
+  sys: sys
+  ToolCallItem: agents.ToolCallItem
+  ToolCallOutputItem: agents.ToolCallOutputItem
+  trace: agents.trace
+  TResponseInputItem: agents.items.TResponseInputItem
+  TYPE_CHECKING: typing.TYPE_CHECKING
+  uuid: uuid
+  uvicorn: uvicorn
+  WebSearchItem: agents.planner_agent.WebSearchItem
+  WebSearchPlan: agents.planner_agent.WebSearchPlan
+  WebSearchTool: agents.WebSearchTool
+  writer_agent: agents.writer_agent.writer_agent
+
+functions:
+  __init__:
+    type: sync
+    module: src.deep_research_agent.agents.supervisor_agent
+    args: [self, max_concurrent_units, max_iterations]
+  __post_init__:
+    type: sync
+    module: src.deep_research_agent.models
+    args: [self]
+  _execute_research_tasks:
+    type: async
+    module: src.deep_research_agent.agents.supervisor_agent
+    args: [self, ctx, research_tasks]
+  _extract_response_id:
+    type: sync
+    module: src.api.utils.agent_router
+    args: [result]
+    params:
+      returns: Optional[str]
+  _extract_usage_info:
+    type: sync
+    module: src.api.utils.agent_router
+    args: [result]
+    params:
+      returns: Optional[dict]
+  _format_agent_updated_event:
+    type: sync
+    module: src.api.utils.agent_router
+    args: [event]
+    params:
+      returns: dict
+  _format_raw_response_event:
+    type: sync
+    module: src.api.utils.agent_router
+    args: [event]
+    params:
+      returns: dict
+  _format_run_item_event:
+    type: sync
+    module: src.api.utils.agent_router
+    args: [event]
+    params:
+      returns: dict
+  _format_stream_event:
+    type: sync
+    module: src.api.utils.agent_router
+    args: [event, logger]
+    params:
+      returns: Optional[dict]
+  _perform_searches:
+    type: async
+    module: src.research_bot.manager
+    args: [self, search_plan]
+    params:
+      returns: list[str]
+  _plan_research_iteration:
+    type: async
+    module: src.deep_research_agent.agents.supervisor_agent
+    args: [self, ctx]
+    params:
+      returns: SupervisorDecision
+  _plan_searches:
+    type: async
+    module: src.research_bot.manager
+    args: [self, query]
+    params:
+      returns: WebSearchPlan
+  _search:
+    type: async
+    module: src.research_bot.manager
+    args: [self, item]
+  _should_terminate_research:
+    type: sync
+    module: src.deep_research_agent.agents.supervisor_agent
+    args: [self, ctx, supervisor_decision]
+    params:
+      returns: bool
+  _str_to_bool:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [value]
+    params:
+      returns: bool
+  _write_report:
+    type: async
+    module: src.research_bot.manager
+    args: [self, query, search_results]
+    params:
+      returns: ReportData
+  assess_research_completeness:
+    type: tool
+    module: src.deep_research_agent.tools
+    args: [ctx, research_findings, original_query, required_aspects]
+    params:
+      returns: str
+  clear_agent_session:
+    type: async
+    module: src.api.utils.agent_router
+    args: [session_id]
+  clear_session:
+    type: sync
+    module: src.api.utils.session_utils
+    args: [session_id]
+    params:
+      returns: bool
+  conduct_research:
+    type: tool
+    module: src.deep_research_agent.tools
+    args: [ctx, research_topic]
+    params:
+      returns: str
+  create_agent_router:
+    type: sync
+    module: src.api.utils.agent_router
+    args: [agent, prefix, agent_name]
+    params:
+      returns: APIRouter
+  create_clarification_agent:
+    type: sync
+    module: src.deep_research_agent.agents.clarification_agent
+  create_compression_agent:
+    type: sync
+    module: src.deep_research_agent.agents.compression_agent
+  create_final_report_agent:
+    type: sync
+    module: src.deep_research_agent.agents.final_report_agent
+  create_main_orchestrator_agent:
+    type: sync
+    module: src.deep_research_agent.orchestrator
+    params:
+      returns: Agent[ResearchContext]
+  create_research_brief_agent:
+    type: sync
+    module: src.deep_research_agent.agents.research_brief_agent
+  create_researcher_agent:
+    type: sync
+    module: src.deep_research_agent.agents.researcher_agent
+    args: [research_topic, max_tool_calls]
+    params:
+      returns: Agent[ResearchContext]
+  create_session_if_enabled:
+    type: sync
+    module: src.api.utils.session_utils
+    args: [session_id]
+    params:
+      returns: Optional[SQLiteSession]
+  create_supervisor_agent:
+    type: sync
+    module: src.deep_research_agent.agents.supervisor_agent
+    args: [max_concurrent_units, max_iterations]
+    params:
+      returns: Agent[ResearchContext]
+  enable_tavily_mcp:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [self]
+    params:
+      returns: None
+  for_environment:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [cls, env]
+    params:
+      returns: DeepResearchConfig
+  from_environment:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [cls]
+    params:
+      returns: DeepResearchConfig
+  generate_stream:
+    type: async
+    module: src.api.utils.agent_router
+    params:
+      returns: AsyncGenerator
+  get_agent_info:
+    type: async
+    module: src.api.utils.agent_router
+  get_agent_session_messages:
+    type: async
+    module: src.api.utils.agent_router
+    args: [session_id, limit]
+  get_clarification_instructions:
+    type: sync
+    module: src.deep_research_agent.agents.clarification_agent
+    params:
+      returns: str
+  get_compression_instructions:
+    type: sync
+    module: src.deep_research_agent.agents.compression_agent
+    params:
+      returns: str
+  get_default_config:
+    type: sync
+    module: src.deep_research_agent.config
+    params:
+      returns: DeepResearchConfig
+  get_final_report_instructions:
+    type: sync
+    module: src.deep_research_agent.agents.final_report_agent
+    params:
+      returns: str
+  get_logger:
+    type: sync
+    module: src.api.utils.logging
+    args: [name]
+    params:
+      returns: logging.Logger
+  get_mcp_servers:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [self]
+    params:
+      returns: list[MCPServerConfig]
+  get_production_config:
+    type: sync
+    module: src.deep_research_agent.config
+    params:
+      returns: DeepResearchConfig
+  get_research_brief_instructions:
+    type: sync
+    module: src.deep_research_agent.agents.research_brief_agent
+    params:
+      returns: str
+  get_researcher_system_prompt:
+    type: sync
+    module: src.deep_research_agent.agents.researcher_agent
+    args: [research_topic, available_tools]
+    params:
+      returns: str
+  get_session_db_path:
+    type: sync
+    module: src.api.utils.session_utils
+    params:
+      returns: str
+  get_session_info:
+    type: sync
+    module: src.api.utils.session_utils
+    params:
+      returns: dict
+  get_session_messages:
+    type: async
+    module: src.api.utils.session_utils
+    args: [session_id, limit]
+    params:
+      returns: Optional[List[TResponseInputItem]]
+  get_supervisor_instructions:
+    type: sync
+    module: src.deep_research_agent.agents.supervisor_agent
+    args: [max_concurrent_units, max_iterations, research_brief, current_findings, current_iteration]
+    params:
+      returns: str
+  get_tavily_mcp_config:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [self]
+    params:
+      returns: MCPServerConfig
+  get_tavily_mcp_server:
+    type: sync
+    module: src.deep_research_agent.mcp
+    args: [tavily_api_key]
+  health_check:
+    type: async
+    module: src.api.main
+  is_sessions_enabled:
+    type: sync
+    module: src.api.utils.session_utils
+    params:
+      returns: bool
+  lifespan:
+    type: async
+    module: src.api.main
+    args: [app]
+  main:
+    type: async
+    module: src.research_bot.main
+  research:
+    type: async
+    module: src.api.routers.research
+    args: [query]
+  research_complete:
+    type: tool
+    module: src.deep_research_agent.tools
+    args: [ctx, reason, confidence_level]
+    params:
+      returns: str
+  root:
+    type: async
+    module: src.api.main
+  run:
+    type: async
+    module: src.research_bot.manager
+    args: [self, query]
+    params:
+      returns: ReportData
+  run_agent:
+    type: async
+    module: src.api.utils.agent_router
+    args: [request]
+  run_research_orchestration:
+    type: tool
+    module: src.deep_research_agent.agents.supervisor_agent
+    args: [ctx, input_query]
+    params:
+      returns: str
+  run_supervisor_orchestration:
+    type: async
+    module: src.deep_research_agent.agents.supervisor_agent
+    args: [self, ctx, input_query]
+    params:
+      returns: str
+  save_to_file:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [self, config_path]
+    params:
+      returns: None
+  stream_agent:
+    type: async
+    module: src.api.utils.agent_router
+    args: [request]
+  synthesize_findings:
+    type: tool
+    module: src.deep_research_agent.tools
+    args: [ctx, research_data, synthesis_focus]
+    params:
+      returns: str
+  to_dict:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [self]
+    params:
+      returns: dict
+  validate:
+    type: sync
+    module: src.deep_research_agent.config
+    args: [self]
+    params:
+      returns: list[str]
+
+variables:
+  DEBUG_MODE:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_ALLOW_CLARIFICATION:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_BRIEF_MODEL:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_CLARIFICATION_MODEL:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_COMPRESSION_MODEL:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_FINAL_REPORT_MODEL:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_MAX_CONCURRENT_UNITS:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_MAX_ITERATIONS:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_MAX_SEARCH_RESULTS:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_MAX_TOOL_CALLS:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_RESEARCHER_MODEL:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_SEARCH_API:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  DEEP_RESEARCH_SUPERVISOR_MODEL:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  ENABLE_SESSIONS:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config, src.api.utils.session_utils]
+  ENABLE_TRACING:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  ENVIRONMENT:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config]
+  LOG_LEVEL:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.api.utils.logging, src.deep_research_agent.config]
+  OPENAI_API_KEY:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.api.main, src.deep_research_agent.config]
+  SESSION_DB_PATH:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config, src.api.utils.session_utils]
+  TAVILY_API_KEY:
+    type: env
+    params:
+      caller: [os.getenv]
+      path: [src.deep_research_agent.config, src.deep_research_agent.mcp]
+
+files:
+  config_file:
+    type: variable
+    actions: [write]
+    params:
+      caller: [config_file.parent.mkdir, open]
+  config_path:
+    type: variable
+    actions: [read]
+    params:
+      caller: [Path]
+  db_path:
+    type: variable
+    actions: [read]
+    params:
+      caller: [Path]
+
+networks:
+  mcp.tavily.com:
+    type: api
+    actions: [GET]
+    urls: ['/mcp/?tavilyApiKey={self.tavily_api_key}']
+    protocols: [https]
+    ports: ["443"]
+    params:
+      caller: [MCPServerConfig]
